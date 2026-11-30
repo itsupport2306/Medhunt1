@@ -11,6 +11,7 @@ from . import (
     config,
     contact_access,
     healthboard_auth,
+    license_discovery,
     nexus_taxonomy,
     nexus_sync,
     phone_policy,
@@ -340,6 +341,20 @@ def process_once() -> dict | None:
             )
             return {"status": "waiting_for_classification", "delivery_id": delivery_id}
         payload = _payload(delivery, candidate, resume)
+        if nexus_sync._current_license_states(candidate):
+            diagnostics = {"reason": "source_profile_license"}
+        elif str(candidate.get("source") or "").casefold() == "usnews":
+            diagnostics = {"reason": "usnews_profile_is_authoritative", "source": "usnews"}
+        else:
+            evidence, diagnostics = license_discovery.discover_with_diagnostics(candidate)
+            payload["license_discovery"] = evidence
+        if not store.save_nexus_license_discovery(
+            delivery_id, diagnostics, expected_lease_until=lease_until,
+        ):
+            raise nexus_sync.NexusIndeterminateError(
+                "License discovery outcome could not be saved before Nexus delivery.",
+                operation="license_discovery", code="license_discovery_not_saved",
+            )
         try:
             resume_pdf, _ = resume_enrichment.refresh_contact_sheet(
                 _resume_bytes(resume), payload["candidate"],
