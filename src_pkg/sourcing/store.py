@@ -2970,14 +2970,15 @@ def set_contact_lookup_paused(requested_by: str, paused: bool) -> dict:
     return {"paused": bool(paused), "updated": now}
 
 
-def defer_contact_lookup_job(job_id: int, reason: str = "user_paused") -> None:
+def defer_contact_lookup_job(job_id: int, reason: str = "user_paused", *, delay: float = 0) -> None:
     with _conn() as connection:
         connection.execute(
             """UPDATE contact_lookup_queue
                SET status='queued',attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END,
-                   next_attempt_at=0,lease_until=0,last_error=?,updated=?
+                   next_attempt_at=?,lease_until=0,last_error=?,updated=?
                WHERE id=? AND status='processing'""",
-            (str(reason or "")[:1000], time.time(), int(job_id)),
+            (time.time() + max(0.0, float(delay)),
+             str(reason or "")[:1000], time.time(), int(job_id)),
         )
 
 

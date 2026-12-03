@@ -481,3 +481,41 @@ def test_failed_http_body_survives_terminal_queue_result(quick_sourcer_enabled, 
     ))
     assert detail["available"] is True
     assert detail["api_response"] == result["api_response"]
+
+
+def test_capacity_wait_does_not_consume_lookup_attempt(quick_sourcer_enabled, monkeypatch):
+    candidate_id = _candidate("Capacity Test Nurse", "Reston, Virginia")
+    store.enqueue_contact_lookup_jobs("capacity-test-run", [candidate_id], "recruiter-one")
+    job = store.claim_contact_lookup_job()
+    assert job["attempts"] == 1
+    monkeypatch.setattr(quick_sourcer_client, "lookup_candidate", lambda *args, **kwargs: {
+        "status": "failed",
+        "api_response": {"http_status": 503, "retry_after_seconds": "25"},
+    })
+
+    result = contact_lookup_queue._process_job(job)
+    saved = store.list_contact_lookup_jobs(
+        "capacity-test-run", [candidate_id], "recruiter-one",
+    )["items"][0]
+    assert result["status"] == "retry"
+    assert result["retry_in"] == 25
+    assert saved["status"] == "queued"
+    assert saved["attempts"] == 0
+    assert saved["next_attempt_at"] > time.time()
+
+
+def test_retry_after_busy_response_is_not_retried_immediately(quick_sourcer_enabled, monkeypatch):
+    candidate_id = _candidate("Retry Header Nurse", "Reston, Virginia")
+    calls = []
+
+    def busy_request(method, url, **kwargs):
+        calls.append(url)
+        return httpx.Response(
+            503, request=httpx.Request(method, url),
+            headers={"Retry-After": "25"}, json={"error": "capacity busy"},
+        )
+
+    monkeypatch.setattr(quick_sourcer_client.httpx, "request", busy_request)
+    result = quick_sourcer_client.lookup_candidate(candidate_id)
+    assert len(calls) == 1
+    assert result["api_response"]["retry_after_seconds"] == "25"

@@ -386,7 +386,8 @@ def _call(method: str, path: str, payload: dict | None = None) -> dict:
                     raise
                 time.sleep(min(0.5, max(0.0, deadline - time.monotonic() - 1)))
                 continue
-            if response.status_code not in {502, 503, 504} or attempt:
+            if (response.status_code not in {502, 503, 504} or attempt
+                    or response.headers.get("Retry-After")):
                 break
             if deadline - time.monotonic() <= 2:
                 break
@@ -422,10 +423,13 @@ def _failure(exc: Exception, *, dedicated_ip: bool = False) -> dict:
             body = exc.response.json()
         except ValueError:
             body = exc.response.text
+        api_response = {"http_status": exc.response.status_code, "body": body}
+        if exc.response.headers.get("Retry-After"):
+            api_response["retry_after_seconds"] = exc.response.headers["Retry-After"]
         return _empty(
             "error",
             message,
-            api_response={"http_status": exc.response.status_code, "body": body},
+            api_response=api_response,
         )
     return _empty(
         "error", f"Quick Sourcer request failed ({type(exc).__name__}).",

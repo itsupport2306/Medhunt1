@@ -115,6 +115,20 @@ def _process_job(job: dict) -> dict:
             candidate_id, candidate=candidate,
         )
         if result.get("status") == "failed":
+            api_response = result.get("api_response") or {}
+            if api_response.get("http_status") in (429, 503):
+                # Capacity is not a failed lookup. Preserve the attempt budget
+                # while the upstream laptop pool works through its backlog.
+                try:
+                    delay = float(api_response.get("retry_after_seconds") or 10)
+                except (TypeError, ValueError):
+                    delay = 10.0
+                delay = max(10.0, min(120.0, delay))
+                if time.time() - float(job.get("created") or time.time()) < 7200:
+                    store.defer_contact_lookup_job(
+                        int(job["id"]), "provider_busy", delay=delay,
+                    )
+                    return {"status": "retry", "job_id": int(job["id"]), "retry_in": delay}
             return _retry(job, "temporary_lookup_failure", result)
         if str(job.get("job_source") or "") == "halo_backfill":
             # Callback before making the queue item terminal. If Halo is
