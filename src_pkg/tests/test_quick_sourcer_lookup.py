@@ -316,6 +316,17 @@ def test_hundred_requests_are_durable_while_workers_stay_bounded(
     assert store.contact_lookup_queue_counts()["queued"] == 92
 
 
+def test_contact_lookup_batch_accepts_five_hundred_without_changing_paid_batch():
+    contact_batch = api_module.ContactLookupBatchIn(
+        candidate_ids=list(range(1, 501)), run_id="five-hundred-run",
+    )
+    assert len(contact_batch.candidate_ids) == 500
+    with pytest.raises(ValueError):
+        api_module.PdlBatchEnrichIn(
+            candidate_ids=list(range(1, 501)), run_id="paid-batch-run",
+        )
+
+
 def test_organization_lookup_limit_still_applies_to_large_batch(
     quick_sourcer_enabled, monkeypatch,
 ):
