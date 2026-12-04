@@ -295,7 +295,7 @@ class HealthBoardCodeVerify(BaseModel):
 
 
 class PdlBatchEnrichIn(BaseModel):
-    candidate_ids: list[int] = Field(min_length=1, max_length=100)
+    candidate_ids: list[int] = Field(min_length=1, max_length=500)
     run_id: str = Field(min_length=8, max_length=80)
     # Fresh paid fallback is opt-in for every request. Cached Enformion results
     # remain available without this consent because they consume no credit.

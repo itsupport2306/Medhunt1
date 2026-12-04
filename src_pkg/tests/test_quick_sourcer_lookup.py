@@ -9,6 +9,8 @@ still applies.
 from __future__ import annotations
 
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -282,6 +284,65 @@ def test_dispatcher_claims_queue_in_batches_and_workers_finish(
         contact_lookup_queue.stop()
 
 
+def test_hundred_requests_are_durable_while_workers_stay_bounded(
+    quick_sourcer_enabled, monkeypatch,
+):
+    monkeypatch.setattr(config, "CONTACT_LOOKUP_MAX_CONCURRENT", 8)
+    store.reset()
+    candidate_ids = [
+        store.add_candidate(
+            f"Load Candidate {index}", "Reston, VA", source="indeed",
+            source_id=f"load-candidate-{index}",
+        )
+        for index in range(100)
+    ]
+    first = store.enqueue_contact_lookup_jobs(
+        "hundred-load-run", candidate_ids, "load-user", per_user_limit=100,
+    )
+    assert len(first) == 100
+    assert store.contact_lookup_queue_counts()["queued"] == 100
+
+    claimed = store.claim_contact_lookup_jobs(100)
+    assert len(claimed) == 8
+    assert store.contact_lookup_queue_counts()["processing"] == 8
+    assert store.contact_lookup_queue_counts()["queued"] == 92
+    assert store.claim_contact_lookup_jobs(100) == []
+
+    repeated = store.enqueue_contact_lookup_jobs(
+        "hundred-load-run", candidate_ids, "load-user", per_user_limit=100,
+    )
+    assert len(repeated) == 100
+    assert store.contact_lookup_queue_counts()["processing"] == 8
+    assert store.contact_lookup_queue_counts()["queued"] == 92
+
+
+def test_organization_lookup_limit_still_applies_to_large_batch(
+    quick_sourcer_enabled, monkeypatch,
+):
+    monkeypatch.setattr(config, "CONTACT_LOOKUP_MAX_OUTSTANDING_PER_USER", 100)
+    real_limit = store.contact_lookup_user_limit
+    business_hours = datetime(2026, 12, 3, 12, tzinfo=ZoneInfo("America/Los_Angeles"))
+    monkeypatch.setattr(
+        store, "contact_lookup_user_limit",
+        lambda limit_override=None: real_limit(
+            now=business_hours, limit_override=limit_override,
+        ),
+    )
+    store.reset()
+    candidate_ids = [
+        store.add_candidate(
+            f"Policy Candidate {index}", "Reston, VA", source="indeed",
+            source_id=f"policy-candidate-{index}",
+        )
+        for index in range(100)
+    ]
+    with pytest.raises(store.ContactLookupQueueLimitError):
+        store.enqueue_contact_lookup_jobs(
+            "policy-load-run", candidate_ids, "policy-user", per_user_limit=80,
+        )
+    assert store.contact_lookup_queue_counts()["queued"] == 0
+
+
 def test_do_not_contact_entries_are_still_suppressed(quick_sourcer_enabled, monkeypatch):
     _stub_api(monkeypatch, FOUND_PAYLOAD)
     candidate_id = _candidate()
@@ -502,6 +563,25 @@ def test_capacity_wait_does_not_consume_lookup_attempt(quick_sourcer_enabled, mo
     assert saved["status"] == "queued"
     assert saved["attempts"] == 0
     assert saved["next_attempt_at"] > time.time()
+
+
+def test_busy_pool_keeps_three_hour_old_job_pending(quick_sourcer_enabled, monkeypatch):
+    candidate_id = _candidate("Delayed Nurse", "Reston, Virginia")
+    store.enqueue_contact_lookup_jobs("delayed-capacity-run", [candidate_id], "recruiter-one")
+    job = store.claim_contact_lookup_job()
+    job["created"] = time.time() - 3 * 3600
+    monkeypatch.setattr(config, "CONTACT_LOOKUP_BUSY_MAX_WAIT_SECONDS", 24 * 3600)
+    monkeypatch.setattr(quick_sourcer_client, "lookup_candidate", lambda *args, **kwargs: {
+        "status": "failed", "api_response": {"http_status": 503},
+    })
+
+    result = contact_lookup_queue._process_job(job)
+    saved = store.list_contact_lookup_jobs(
+        "delayed-capacity-run", [candidate_id], "recruiter-one",
+    )["items"][0]
+    assert result["status"] == "retry"
+    assert saved["status"] == "queued"
+    assert saved["attempts"] == 0
 
 
 def test_retry_after_busy_response_is_not_retried_immediately(quick_sourcer_enabled, monkeypatch):

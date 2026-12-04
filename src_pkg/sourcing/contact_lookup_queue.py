@@ -124,7 +124,7 @@ def _process_job(job: dict) -> dict:
                 except (TypeError, ValueError):
                     delay = 10.0
                 delay = max(10.0, min(120.0, delay))
-                if time.time() - float(job.get("created") or time.time()) < 7200:
+                if time.time() - float(job.get("created") or time.time()) < config.CONTACT_LOOKUP_BUSY_MAX_WAIT_SECONDS:
                     store.defer_contact_lookup_job(
                         int(job["id"]), "provider_busy", delay=delay,
                     )

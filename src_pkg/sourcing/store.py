@@ -2875,7 +2875,7 @@ def contact_lookup_user_limit(
         config.CONTACT_LOOKUP_MAX_OUTSTANDING_PER_USER
         if limit_override is None else int(limit_override)
     )
-    return max(1, min(80, int(limit)))
+    return max(1, min(500, int(limit)))
 
 
 def enqueue_contact_lookup_jobs(run_id: str, candidate_ids, requested_by: str = "",

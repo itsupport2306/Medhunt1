@@ -281,7 +281,10 @@ QUICK_SOURCER_BASE_URL = os.getenv(
 QUICK_SOURCER_API_KEY = os.getenv("QUICK_SOURCER_API_KEY", "").strip()
 QUICK_SOURCER_TIMEOUT = max(10.0, float(os.getenv("QUICK_SOURCER_TIMEOUT", "150")))
 CONTACT_LOOKUP_MAX_OUTSTANDING_PER_USER = max(
-    1, min(80, int(os.getenv("CONTACT_LOOKUP_MAX_OUTSTANDING_PER_USER", "10"))),
+    1, min(500, int(os.getenv("CONTACT_LOOKUP_MAX_OUTSTANDING_PER_USER", "100"))),
+)
+CONTACT_LOOKUP_BUSY_MAX_WAIT_SECONDS = max(
+    3600, min(7 * 24 * 3600, int(os.getenv("CONTACT_LOOKUP_BUSY_MAX_WAIT_SECONDS", "86400"))),
 )
 # A Render web instance has to share memory with resume parsing, PDF rendering,
 # database connections, and ATS delivery. Do not start 80 lookup threads on a
